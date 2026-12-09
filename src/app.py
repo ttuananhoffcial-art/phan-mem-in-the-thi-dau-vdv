@@ -84,6 +84,10 @@ CONFIG_GRAPHICS_FILE = "data/config_the.json"
 USERS_FILE = "data/users.json"
 AVATARS_DIR = "data/avatars"
 
+# BẮT BUỘC KHỞI TẠO THƯ MỤC DỮ LIỆU & ẢNH TRÊN CLOUD
+os.makedirs("data", exist_ok=True)
+os.makedirs(AVATARS_DIR, exist_ok=True)
+
 ALL_ROLES = ["VĐV", "HLV", "HLV Trưởng", "Trưởng đoàn", "Trọng tài", "Ban tổ chức", "VIP", "Nhân viên", "Truyền thông"]
 
 TEXT_CASE_OPTS = ["Viết hoa toàn bộ", "Giữ nguyên gốc", "Viết hoa chữ cái đầu mỗi chữ", "Chỉ viết hoa chữ đầu của câu"]
@@ -106,6 +110,7 @@ if st.session_state['clear_form']:
     st.session_state['clear_form'] = False
 
 def load_users():
+    os.makedirs("data", exist_ok=True)
     if not os.path.exists(USERS_FILE):
         default_admin = {
             "admin": {
@@ -123,27 +128,44 @@ def load_users():
     except: return {}
 
 def save_users(users_data):
+    os.makedirs("data", exist_ok=True)
     with open(USERS_FILE, "w", encoding="utf-8") as f: json.dump(users_data, f, indent=4, ensure_ascii=False)
 
 # ==============================================================
 # HÀM XỬ LÝ ẢNH & THÔNG SỐ ĐỒ HỌA
 # ==============================================================
 def process_and_save_image(uploaded_file, ma_hv):
-    if uploaded_file is None: return ""
+    if uploaded_file is None:
+        return ""
     try:
+        os.makedirs(AVATARS_DIR, exist_ok=True)
+        uploaded_file.seek(0)
         img = Image.open(uploaded_file)
-        if img.mode != 'RGB': img = img.convert('RGB')
+        img = ImageOps.exif_transpose(img)
+
+        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+            bg = Image.new("RGB", img.size, (255, 255, 255))
+            img_rgba = img.convert("RGBA")
+            bg.paste(img_rgba, mask=img_rgba.split()[3])
+            img = bg
+        elif img.mode != "RGB":
+            img = img.convert("RGB")
+
         img.thumbnail((600, 800), Image.Resampling.LANCZOS)
-        safe_id = re.sub(r'\W+', '_', str(ma_hv))
-        filename = f"avatar_{safe_id}_{int(datetime.datetime.now().timestamp())}.jpg"
+        safe_id = re.sub(r'\W+', '_', str(ma_hv)).strip('_') or "NoID"
+        filename = f"avatar_{safe_id}_{int(datetime.datetime.now().timestamp() * 1000)}.jpg"
         filepath = os.path.join(AVATARS_DIR, filename)
-        img.save(filepath, format="JPEG", quality=80)
-        return filepath
+        img.save(filepath, format="JPEG", quality=85)
+
+        if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
+            return filepath
+        return ""
     except Exception as e:
-        st.error(f"Lỗi xử lý ảnh: {e}")
+        st.error(f"❌ Lỗi xử lý ảnh thẻ: {e}")
         return ""
 
 def load_graphics_config():
+    os.makedirs("data", exist_ok=True)
     default_config = {
         "font_choice": "Arial", "img_x": 116, "img_y": 1380, "img_w": 586, "img_h": 800,
         "w_card_cm": 10.00, "h_card_cm": 14.00, "layout_pdf": "🔲 4 thẻ / 1 trang A4", "bg_option": "🖼️ In đầy đủ",
@@ -165,6 +187,7 @@ def load_graphics_config():
     except: return default_config
 
 def save_graphics_config(config):
+    os.makedirs("data", exist_ok=True)
     with open(CONFIG_GRAPHICS_FILE, "w", encoding="utf-8") as f:
         json.dump(config, f, indent=4, ensure_ascii=False)
 
@@ -174,6 +197,7 @@ def remove_accents(input_str):
     return only_ascii.replace("Đ", "D").replace("đ", "d")
 
 def load_settings():
+    os.makedirs("data", exist_ok=True)
     default_data = {"lua_tuoi": [], "noi_dung": [], "tournaments": [], "printed_status": {}}
     if not os.path.exists("data/settings.json"):
         with open("data/settings.json", "w", encoding="utf-8") as f: json.dump(default_data, f)
@@ -190,6 +214,7 @@ def load_settings():
     except: return default_data
 
 def save_settings(data):
+    os.makedirs("data", exist_ok=True)
     with open("data/settings.json", "w", encoding="utf-8") as f: json.dump(data, f, indent=4, ensure_ascii=False)
 
 def mark_as_printed(tourney, unit):
@@ -209,6 +234,7 @@ def load_submitted_cards():
     except: return []
 
 def save_submitted_card(card_data):
+    os.makedirs("data", exist_ok=True)
     cards = load_submitted_cards()
     cards.append(card_data)
     with open(CARDS_FILE, "w", encoding="utf-8") as f: json.dump(cards, f, ensure_ascii=False)
@@ -319,9 +345,9 @@ def tao_pdf_danh_sach(danh_sach_the, ten_don_vi):
     for c in danh_sach_the:
         cell_content = []
         img_data = None
-        if "Ảnh_Path" in c and os.path.exists(c["Ảnh_Path"]):
+        if c.get("Ảnh_Path") and os.path.exists(c["Ảnh_Path"]):
             with open(c["Ảnh_Path"], "rb") as f: img_data = f.read()
-        elif "Ảnh_Base64" in c and c["Ảnh_Base64"]:
+        elif c.get("Ảnh_Base64"):
             try: img_data = base64.b64decode(c["Ảnh_Base64"])
             except: pass
             
@@ -384,9 +410,9 @@ def tao_file_zip_xuat_du_lieu(danh_sach_the, ten_don_vi):
     with zipfile.ZipFile(zip_buffer, "w") as zip_file:
         for c in danh_sach_the:
             img_bytes = None
-            if "Ảnh_Path" in c and os.path.exists(c["Ảnh_Path"]):
+            if c.get("Ảnh_Path") and os.path.exists(c["Ảnh_Path"]):
                 with open(c["Ảnh_Path"], "rb") as f: img_bytes = f.read()
-            elif "Ảnh_Base64" in c and c["Ảnh_Base64"]:
+            elif c.get("Ảnh_Base64"):
                 try: img_bytes = base64.b64decode(c["Ảnh_Base64"])
                 except: pass
                 
@@ -440,13 +466,13 @@ def draw_card_image(card, g_cfg):
     draw = ImageDraw.Draw(base_img)
     
     avatar = None
-    if "Ảnh_Path" in card and os.path.exists(card["Ảnh_Path"]):
-        try: avatar = Image.open(card["Ảnh_Path"]).convert("RGBA")
+    if card.get("Ảnh_Path") and os.path.exists(card["Ảnh_Path"]):
+        try: avatar = ImageOps.exif_transpose(Image.open(card["Ảnh_Path"]))
         except: pass
-    elif "Ảnh_Base64" in card and card["Ảnh_Base64"]:
+    elif card.get("Ảnh_Base64"):
         try:
             avatar_data = base64.b64decode(card["Ảnh_Base64"])
-            avatar = Image.open(io.BytesIO(avatar_data)).convert("RGBA")
+            avatar = ImageOps.exif_transpose(Image.open(io.BytesIO(avatar_data)))
         except: pass
         
     if avatar:
@@ -868,24 +894,38 @@ else:
                         edit_lt = st.selectbox("Lứa tuổi thi đấu", list_luatuoi, index=list_luatuoi.index(card_edit.get("Lứa tuổi","Không")) if card_edit.get("Lứa tuổi","Không") in list_luatuoi else 0)
                         edit_nd = st.selectbox("Nội dung thi đấu", list_noidung, index=list_noidung.index(card_edit.get("Nội dung","Không")) if card_edit.get("Nội dung","Không") in list_noidung else 0)
                     with c_e3:
-                        new_file = st.file_uploader("Thay ảnh chân dung mới", type=['png', 'jpg', 'jpeg'])
+                        new_file = st.file_uploader("Thay ảnh chân dung mới", type=['png', 'jpg', 'jpeg', 'webp'])
                         
-                    if st.button("💾 Lưu cập nhật", type="primary"):
-                        all_cards[edit_i]["Họ tên"] = edit_ht
-                        all_cards[edit_i]["Chức vụ"] = edit_cv_final.strip() if edit_cv_final.strip() else "VĐV"
-                        all_cards[edit_i]["Lứa tuổi"] = edit_lt
-                        all_cards[edit_i]["Nội dung"] = edit_nd
-                        all_cards[edit_i]["Đẳng cấp"] = edit_dc
-                        all_cards[edit_i]["Năm sinh"] = edit_ns
-                        if new_file is not None:
-                            old_path = all_cards[edit_i].get("Ảnh_Path", "")
-                            if old_path and os.path.exists(old_path):
-                                try: os.remove(old_path)
-                                except: pass
-                            all_cards[edit_i]["Ảnh_Path"] = process_and_save_image(new_file, all_cards[edit_i].get("Mã", "NoID"))
-                            if "Ảnh_Base64" in all_cards[edit_i]: del all_cards[edit_i]["Ảnh_Base64"]
-                        with open(CARDS_FILE, "w", encoding="utf-8") as f: json.dump(all_cards, f, ensure_ascii=False)
-                        st.session_state.update({'edit_idx': None, 'success_msg': "✅ Cập nhật hồ sơ thành công!"}); st.rerun()
+                    col_btn_save, col_btn_cancel = st.columns([1, 1])
+                    with col_btn_save:
+                        if st.button("💾 Lưu cập nhật", type="primary", use_container_width=True):
+                            save_ok = True
+                            all_cards[edit_i]["Họ tên"] = edit_ht
+                            all_cards[edit_i]["Chức vụ"] = edit_cv_final.strip() if edit_cv_final.strip() else "VĐV"
+                            all_cards[edit_i]["Lứa tuổi"] = edit_lt
+                            all_cards[edit_i]["Nội dung"] = edit_nd
+                            all_cards[edit_i]["Đẳng cấp"] = edit_dc
+                            all_cards[edit_i]["Năm sinh"] = edit_ns
+                            if new_file is not None:
+                                new_img_path = process_and_save_image(new_file, all_cards[edit_i].get("Mã", "NoID"))
+                                if not new_img_path:
+                                    save_ok = False
+                                    st.error("❌ Không thể lưu ảnh mới. Vui lòng chọn lại ảnh JPG/PNG khác!")
+                                else:
+                                    old_path = all_cards[edit_i].get("Ảnh_Path", "")
+                                    if old_path and old_path != new_img_path and os.path.exists(old_path):
+                                        try: os.remove(old_path)
+                                        except: pass
+                                    all_cards[edit_i]["Ảnh_Path"] = new_img_path
+                                    if "Ảnh_Base64" in all_cards[edit_i]: del all_cards[edit_i]["Ảnh_Base64"]
+                            if save_ok:
+                                os.makedirs("data", exist_ok=True)
+                                with open(CARDS_FILE, "w", encoding="utf-8") as f: json.dump(all_cards, f, ensure_ascii=False)
+                                st.session_state.update({'edit_idx': None, 'success_msg': "✅ Cập nhật hồ sơ thành công!"}); st.rerun()
+                    with col_btn_cancel:
+                        if st.button("🔙 Hủy", use_container_width=True):
+                            st.session_state['edit_idx'] = None
+                            st.rerun()
 
         if not ma_don_vi_lam_viec:
             if role == "ADMIN":
@@ -923,28 +963,31 @@ else:
                         dc_chon = st.text_input("Cấp / Đẳng")
                         lt_chon = st.selectbox("Lứa tuổi", ["-- Chọn lứa tuổi --"] + settings_data.get("lua_tuoi", []))
                         nd_chon = st.selectbox("Nội dung tranh tài", ["-- Chọn nội dung --"] + settings_data.get("noi_dung", []))
-                        uploaded_file = st.file_uploader("Tải lên ảnh thẻ (*)", type=['png', 'jpg', 'jpeg'])
+                        uploaded_file = st.file_uploader("Tải lên ảnh thẻ (*)", type=['png', 'jpg', 'jpeg', 'webp'])
                         
                     if st.button("💾 Ghi nhận hồ sơ", type="primary"):
                         if not input_ho_ten.strip() or not input_ma_hv.strip() or uploaded_file is None or not cv_final.strip():
                             st.error("⚠️ Vui lòng điền đầy đủ Họ Tên, Mã số, Chức vụ và tải lên Ảnh thẻ!")
                         else:
                             img_path = process_and_save_image(uploaded_file, input_ma_hv)
-                            save_submitted_card({
-                                "Người_nộp": st.session_state['user_name'], 
-                                "Đơn_vị": ma_don_vi_lam_viec, 
-                                "Đơn_vị_gốc": ma_don_vi_lam_viec,
-                                "Mã": input_ma_hv, 
-                                "Chức vụ": cv_final.strip(), 
-                                "Họ tên": input_ho_ten.strip(),
-                                "Năm sinh": ns_chon.strip(), 
-                                "Nội dung": nd_chon, 
-                                "Lứa tuổi": lt_chon, 
-                                "Đẳng cấp": dc_chon.strip(),
-                                "Ảnh_Path": img_path
-                            })
-                            st.session_state.update({'success_msg': "✅ Đã ghi nhận hồ sơ mới!", 'clear_form': True})
-                            st.rerun()
+                            if not img_path:
+                                st.error("❌ Lưu ảnh thẻ thất bại! Vui lòng chọn lại tệp ảnh JPG/PNG chuẩn và bấm Ghi nhận lại.")
+                            else:
+                                save_submitted_card({
+                                    "Người_nộp": st.session_state['user_name'], 
+                                    "Đơn_vị": ma_don_vi_lam_viec, 
+                                    "Đơn_vị_gốc": ma_don_vi_lam_viec,
+                                    "Mã": input_ma_hv, 
+                                    "Chức vụ": cv_final.strip(), 
+                                    "Họ tên": input_ho_ten.strip(),
+                                    "Năm sinh": ns_chon.strip(), 
+                                    "Nội dung": nd_chon, 
+                                    "Lứa tuổi": lt_chon, 
+                                    "Đẳng cấp": dc_chon.strip(),
+                                    "Ảnh_Path": img_path
+                                })
+                                st.session_state.update({'success_msg': "✅ Đã ghi nhận hồ sơ mới!", 'clear_form': True})
+                                st.rerun()
 
         if ma_don_vi_lam_viec and st.session_state['edit_idx'] is None:
             all_cards_updated = load_submitted_cards()
@@ -1030,14 +1073,17 @@ else:
                         for idx, (original_idx, card) in enumerate(nhom):
                             with cols[idx % 6]:
                                 img_src = ""
-                                if "Ảnh_Path" in card and os.path.exists(card["Ảnh_Path"]):
+                                if card.get("Ảnh_Path") and os.path.exists(card["Ảnh_Path"]):
                                     with open(card["Ảnh_Path"], "rb") as f:
                                         img_src = f"data:image/jpeg;base64,{base64.b64encode(f.read()).decode()}"
-                                elif "Ảnh_Base64" in card and card["Ảnh_Base64"]:
+                                elif card.get("Ảnh_Base64"):
                                     img_src = f"data:image/jpeg;base64,{card['Ảnh_Base64']}"
                                     
                                 html_content = f'<div class="card-container">'
-                                html_content += f'<div class="card-img-wrapper"><img src="{img_src}"></div>'
+                                if img_src:
+                                    html_content += f'<div class="card-img-wrapper"><img src="{img_src}"></div>'
+                                else:
+                                    html_content += '<div class="card-img-wrapper" style="color:#e74c3c; font-size:13px; text-align:center; padding:10px; font-weight:600;">⚠️ Chưa có ảnh thẻ<br/>(Bấm Sửa để tải lại)</div>'
                                 html_content += f'<div class="card-title">{card.get("Họ tên", "")}</div>'
                                 html_content += f'<div class="card-text">🏢 {get_full_unit_name(card.get("Đơn_vị", ""))}</div>'
                                 html_content += f'<div class="card-text">🎂 NS: {card.get("Năm sinh", "")}</div>'
