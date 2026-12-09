@@ -1,7 +1,7 @@
 {
     "font_choice": "Times New Roman",
-    "img_x": 175,
-    "img_y": 1850,
+    "img_x": 175.0,
+    "img_y": 1850.0,
     "img_w": 730,
     "img_h": 1000,
     "w_card_cm": 10.0,
@@ -17,35 +17,35 @@
     "lines": [
         {
             "color": "#ff0000",
-            "initial_size": 130,
-            "l_x": 1670,
-            "l_y": 2050,
-            "is_bold": true,
-            "is_uppercase": true
+            "initial_size": 129,
+            "l_x": 1670.0,
+            "l_y": 2050.0,
+            "text_case": 0,
+            "is_bold": true
         },
         {
             "color": "#000000",
             "initial_size": 130,
-            "l_x": 1670,
-            "l_y": 2250,
-            "is_bold": true,
-            "is_uppercase": false
+            "l_x": 1670.0,
+            "l_y": 2250.0,
+            "text_case": 0,
+            "is_bold": true
         },
         {
             "color": "#000000",
             "initial_size": 130,
-            "l_x": 1243,
-            "l_y": 2048,
-            "is_bold": true,
-            "is_uppercase": false
+            "l_x": 1243.0,
+            "l_y": 2048.0,
+            "text_case": 0,
+            "is_bold": true
         },
         {
             "color": "#000000",
             "initial_size": 130,
-            "l_x": 1670,
-            "l_y": 2470,
-            "is_bold": true,
-            "is_uppercase": false
+            "l_x": 1670.0,
+            "l_y": 2470.0,
+            "text_case": 0,
+            "is_bold": true
         }
     ]
 }
