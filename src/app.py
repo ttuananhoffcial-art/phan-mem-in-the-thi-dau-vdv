@@ -97,6 +97,16 @@ FIELD_OPTIONS = [
     "[Thông minh] Lứa tuổi (VĐV) - Chức vụ (HLV/VIP)", "Trống (Không in)"
 ]
 
+REQUIRED_CFG_KEYS = [
+    "cfg_font_choice", "cfg_img_x", "cfg_img_y", "cfg_img_w", "cfg_img_h",
+    "cfg_w_card_cm", "cfg_h_card_cm", "cfg_layout_pdf", "cfg_bg_option",
+    "cfg_map1", "cfg_map2", "cfg_map3", "cfg_map4",
+    "cfg_c1", "cfg_s1", "cfg_x1", "cfg_y1", "cfg_case1", "cfg_b1",
+    "cfg_c2", "cfg_s2", "cfg_x2", "cfg_y2", "cfg_case2", "cfg_b2",
+    "cfg_c3", "cfg_s3", "cfg_x3", "cfg_y3", "cfg_case3", "cfg_b3",
+    "cfg_c4", "cfg_s4", "cfg_x4", "cfg_y4", "cfg_case4", "cfg_b4"
+]
+
 UNIT_NAMES = {
     "AGIA": "An Giang", "BRVT": "Bà Rịa - Vũng Tàu", "BACL": "Bạc Liêu", "BGIA": "Bắc Giang",
     "BKAN": "Bắc Kạn", "BNIN": "Bắc Ninh", "BENT": "Bến Tre", "BDIN": "Bình Định",
@@ -248,12 +258,13 @@ def load_settings():
     except Exception:
         return default_data
 
-def save_settings(data):
+def save_settings(data, sync_github=True):
     os.makedirs("data", exist_ok=True)
     raw = json.dumps(data, indent=4, ensure_ascii=False).encode("utf-8")
     with open(SETTINGS_FILE, "wb") as f:
         f.write(raw)
-    github_sync_file(SETTINGS_FILE, raw, "Update settings.json")
+    if sync_github:
+        github_sync_file(SETTINGS_FILE, raw, "Update settings.json")
 
 def load_users():
     os.makedirs("data", exist_ok=True)
@@ -304,11 +315,9 @@ def cleanup_expired_accounts(settings_obj):
         scope_u = info.get("scope", "TINH")
         if uname == "admin" or role_u == "ADMIN":
             continue
-        # Tài khoản đơn vị cấp Quốc Gia luôn giữ nguyên
         if role_u == "DON_VI" and scope_u == "QGIA":
             continue
 
-        # Tài khoản Giải Tỉnh và Admin phụ: kiểm tra ngày hết hạn giải đấu
         if role_u == "ADMIN_PHU" or (role_u == "DON_VI" and scope_u == "TINH"):
             exp_str = ""
             t_name = info.get("tournament_name", "")
@@ -350,9 +359,8 @@ def save_submitted_card(card_data):
     cards.append(card_data)
     save_submitted_cards_all(cards, f"Add card {card_data.get('Mã', '')}")
 
-def load_graphics_config():
-    os.makedirs("data", exist_ok=True)
-    default_config = {
+def get_default_graphics_config():
+    return {
         "font_choice": "Arial", "img_x": 116, "img_y": 1380, "img_w": 586, "img_h": 800,
         "w_card_cm": 10.00, "h_card_cm": 14.00, "layout_pdf": "🔲 4 thẻ / 1 trang A4", "bg_option": "🖼️ In đầy đủ",
         "data_mapping": ["Họ và Tên", "Đơn vị", "[Thông minh] Nội dung (VĐV) - Năm sinh (HLV/VIP)", "[Thông minh] Lứa tuổi (VĐV) - Chức vụ (HLV/VIP)"],
@@ -363,14 +371,39 @@ def load_graphics_config():
             {"color": "#000000", "initial_size": 85, "l_x": 1243, "l_y": 2201, "text_case": 0, "is_bold": True}
         ]
     }
+
+def load_graphics_config():
+    os.makedirs("data", exist_ok=True)
+    default_config = get_default_graphics_config()
     if not os.path.exists(CONFIG_GRAPHICS_FILE):
         with open(CONFIG_GRAPHICS_FILE, "w", encoding="utf-8") as f:
             json.dump(default_config, f, indent=4, ensure_ascii=False)
+        return default_config
     try:
         with open(CONFIG_GRAPHICS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            if "data_mapping" not in data:
+            if not isinstance(data, dict):
+                return default_config
+            # Tự phục hồi nếu tệp cấu hình từng bị lưu nhầm giá trị 0
+            if float(data.get("w_card_cm", 0)) <= 0:
+                data["w_card_cm"] = default_config["w_card_cm"]
+            if float(data.get("h_card_cm", 0)) <= 0:
+                data["h_card_cm"] = default_config["h_card_cm"]
+            if int(data.get("img_w", 0)) <= 0:
+                data["img_w"] = default_config["img_w"]
+            if int(data.get("img_h", 0)) <= 0:
+                data["img_h"] = default_config["img_h"]
+            if "data_mapping" not in data or len(data.get("data_mapping", [])) < 4:
                 data["data_mapping"] = default_config["data_mapping"]
+            if "lines" not in data or len(data.get("lines", [])) < 4:
+                data["lines"] = default_config["lines"]
+            else:
+                for i in range(4):
+                    if int(data["lines"][i].get("initial_size", 0)) <= 0:
+                        data["lines"][i]["initial_size"] = default_config["lines"][i]["initial_size"]
+                    if int(data["lines"][i].get("l_x", 0)) <= 0 and int(data["lines"][i].get("l_y", 0)) <= 0:
+                        data["lines"][i]["l_x"] = default_config["lines"][i]["l_x"]
+                        data["lines"][i]["l_y"] = default_config["lines"][i]["l_y"]
             return data
     except Exception:
         return default_config
@@ -383,6 +416,7 @@ def save_graphics_config(config):
     github_sync_file(CONFIG_GRAPHICS_FILE, raw, "Update config_the.json")
 
 def mark_as_printed(tourney, unit):
+    """Đánh dấu đã in cục bộ ngay lập tức (không đẩy GitHub giữa lúc tải PDF để tránh tải lại trang mất thông tin)."""
     cur = load_settings()
     if "printed_status" not in cur or not isinstance(cur["printed_status"], dict):
         cur["printed_status"] = {}
@@ -390,7 +424,13 @@ def mark_as_printed(tourney, unit):
         cur["printed_status"][tourney] = []
     if unit not in cur["printed_status"][tourney]:
         cur["printed_status"][tourney].append(unit)
-    save_settings(cur)
+        save_settings(cur, sync_github=False)
+
+def unmark_as_printed(tourney, unit):
+    cur = load_settings()
+    if isinstance(cur.get("printed_status"), dict) and isinstance(cur["printed_status"].get(tourney), list):
+        cur["printed_status"][tourney] = [u for u in cur["printed_status"][tourney] if str(u).strip().upper() != str(unit).strip().upper()]
+        save_settings(cur, sync_github=False)
 
 # ==============================================================
 # LƯU THƯ MỤC RIÊNG TỪNG NGƯỜI (CỤC BỘ + GOOGLE DRIVE)
@@ -953,7 +993,7 @@ def check_card_registration_open(user_scope_val, user_tourney_val):
     return False, msg
 
 # ==============================================================
-# HỆ THỐNG AUTO-SAVE MENU IN THẺ (GIỮ NGUYÊN 100% KHÓA CHỐNG LỆCH F5)
+# HỆ THỐNG AUTO-SAVE MENU IN THẺ (TỰ PHỤC HỒI KHI CHUYỂN TAB / IN LẠI)
 # ==============================================================
 def get_current_graphics_config():
     return {
@@ -972,10 +1012,24 @@ def get_current_graphics_config():
     }
 
 def save_current_config():
-    save_graphics_config(get_current_graphics_config())
+    if any(k not in st.session_state for k in REQUIRED_CFG_KEYS):
+        return
+    cfg = get_current_graphics_config()
+    # Chặn lưu đè thông số 0 bất hợp lệ
+    if float(cfg.get("w_card_cm", 0)) <= 0 or float(cfg.get("h_card_cm", 0)) <= 0:
+        return
+    if int(cfg.get("img_w", 0)) <= 0 or int(cfg.get("img_h", 0)) <= 0:
+        return
+    save_graphics_config(cfg)
 
 def init_session_config():
-    if 'cfg_loaded' not in st.session_state:
+    """Luôn nạp lại đầy đủ các khóa cfg_* từ config_the.json nếu bất kỳ khóa nào bị Streamlit xóa khi chuyển trang/in lại."""
+    needs_load = any(k not in st.session_state for k in REQUIRED_CFG_KEYS)
+    if not needs_load:
+        if float(st.session_state.get("cfg_w_card_cm", 0)) <= 0 or int(st.session_state.get("cfg_img_w", 0)) <= 0:
+            needs_load = True
+
+    if needs_load:
         g_cfg = load_graphics_config()
 
         font_list = ["Arial", "Arial Bold", "Times New Roman", "Times New Roman Bold", "Tahoma", "Tahoma Bold"]
@@ -1540,7 +1594,7 @@ else:
                                     st.button("🗑️ Xóa", key=f"d_{original_idx}", disabled=not can_edit_del, on_click=delete_card, args=(original_idx,), use_container_width=True)
 
     # ==============================================================
-    # 🖨️ MÀN HÌNH 2: IN THẺ (PHÂN QUYỀN TỈNH / QUỐC GIA & AUTO-SAVE F5)
+    # 🖨️ MÀN HÌNH 2: IN THẺ (PHÂN QUYỀN TỈNH / QUỐC GIA & IN LẠI KHÔNG MẤT THÔNG TIN)
     # ==============================================================
     elif menu_choice == "2️⃣ In Thẻ":
         if not ma_don_vi_lam_viec:
@@ -1549,7 +1603,6 @@ else:
             else:
                 st.warning("⚠️ Vui lòng chọn Đơn vị Giải Quốc Gia ở Menu bên trái để tải danh sách in thẻ!")
         elif role == "ADMIN" or quyen_in:
-            # KHÓA CHẶN TUYỆT ĐỐI: Tài khoản cấp tỉnh không được xem/in đơn vị Quốc Gia
             if role != "ADMIN" and user_scope == "TINH" and is_national_unit_name(ma_don_vi_lam_viec):
                 st.error("❌ Tài khoản Giải Tỉnh chỉ được phép xem và in thẻ của các CLB thuộc Giải Tỉnh!")
                 st.stop()
@@ -1566,7 +1619,11 @@ else:
             if len(print_cards) == 0:
                 st.warning(f"Đơn vị {ma_don_vi_lam_viec} hiện chưa có dữ liệu in thẻ.")
             else:
-                st.success(f"Tìm thấy {len(print_cards)} thẻ sẵn sàng ({get_full_unit_name(ma_don_vi_lam_viec)}). Bảng cấu hình tự động lưu bên dưới.")
+                da_in_roi = ma_don_vi_lam_viec.upper() in printed_units_upper
+                if da_in_roi:
+                    st.info(f"🟢 Đơn vị **{get_full_unit_name(ma_don_vi_lam_viec)}** ({len(print_cards)} thẻ) đã được đánh dấu **[Đã in]** — bạn vẫn có thể chỉnh sửa và bấm tải PDF để **in lại** bình thường.")
+                else:
+                    st.success(f"Tìm thấy {len(print_cards)} thẻ sẵn sàng ({get_full_unit_name(ma_don_vi_lam_viec)}). Bảng cấu hình tự động lưu bên dưới.")
 
                 init_session_config()
 
@@ -1580,8 +1637,8 @@ else:
                         col_img1, col_img2 = st.columns(2)
                         col_img1.number_input("Vị trí ngang X (Ảnh)", key="cfg_img_x", on_change=save_current_config)
                         col_img2.number_input("Vị trí dọc Y (Ảnh)", key="cfg_img_y", on_change=save_current_config)
-                        col_img1.number_input("Chiều rộng khung ảnh (img_w)", key="cfg_img_w", on_change=save_current_config)
-                        col_img2.number_input("Chiều cao khung ảnh (img_h)", key="cfg_img_h", on_change=save_current_config)
+                        col_img1.number_input("Chiều rộng khung ảnh (img_w)", min_value=10, key="cfg_img_w", on_change=save_current_config)
+                        col_img2.number_input("Chiều cao khung ảnh (img_h)", min_value=10, key="cfg_img_h", on_change=save_current_config)
 
                     with tab_l12:
                         st.markdown("🔹 **Cấu hình Dòng 1**")
@@ -1595,7 +1652,7 @@ else:
                         col_k1.radio("Kiểu chữ Dòng 1:", TEXT_CASE_OPTS, horizontal=True, key="cfg_case1", on_change=save_current_config)
 
                         cl1_1, cl1_2, cl1_3 = st.columns(3)
-                        cl1_1.number_input("Cỡ chữ Dòng 1", key="cfg_s1", on_change=save_current_config)
+                        cl1_1.number_input("Cỡ chữ Dòng 1", min_value=10, key="cfg_s1", on_change=save_current_config)
                         cl1_2.number_input("Tâm X Dòng 1", key="cfg_x1", on_change=save_current_config)
                         cl1_3.number_input("Vị trí Y Dòng 1", key="cfg_y1", on_change=save_current_config)
 
@@ -1611,7 +1668,7 @@ else:
                         col_k2.radio("Kiểu chữ Dòng 2:", TEXT_CASE_OPTS, horizontal=True, key="cfg_case2", on_change=save_current_config)
 
                         cl2_1, cl2_2, cl2_3 = st.columns(3)
-                        cl2_1.number_input("Cỡ chữ Dòng 2", key="cfg_s2", on_change=save_current_config)
+                        cl2_1.number_input("Cỡ chữ Dòng 2", min_value=10, key="cfg_s2", on_change=save_current_config)
                         cl2_2.number_input("Tâm X Dòng 2", key="cfg_x2", on_change=save_current_config)
                         cl2_3.number_input("Vị trí Y Dòng 2", key="cfg_y2", on_change=save_current_config)
 
@@ -1627,7 +1684,7 @@ else:
                         col_k3.radio("Kiểu chữ Dòng 3:", TEXT_CASE_OPTS, horizontal=True, key="cfg_case3", on_change=save_current_config)
 
                         cl3_1, cl3_2, cl3_3 = st.columns(3)
-                        cl3_1.number_input("Cỡ chữ Dòng 3", key="cfg_s3", on_change=save_current_config)
+                        cl3_1.number_input("Cỡ chữ Dòng 3", min_value=10, key="cfg_s3", on_change=save_current_config)
                         cl3_2.number_input("Tâm X Dòng 3", key="cfg_x3", on_change=save_current_config)
                         cl3_3.number_input("Vị trí Y Dòng 3", key="cfg_y3", on_change=save_current_config)
 
@@ -1643,15 +1700,15 @@ else:
                         col_k4.radio("Kiểu chữ Dòng 4:", TEXT_CASE_OPTS, horizontal=True, key="cfg_case4", on_change=save_current_config)
 
                         cl4_1, cl4_2, cl4_3 = st.columns(3)
-                        cl4_1.number_input("Cỡ chữ Dòng 4", key="cfg_s4", on_change=save_current_config)
+                        cl4_1.number_input("Cỡ chữ Dòng 4", min_value=10, key="cfg_s4", on_change=save_current_config)
                         cl4_2.number_input("Tâm X Dòng 4", key="cfg_x4", on_change=save_current_config)
                         cl4_3.number_input("Vị trí Y Dòng 4", key="cfg_y4", on_change=save_current_config)
 
                 with st.container():
                     st.markdown("#### 📐 A. Kích thước & Bố cục PDF")
                     col_k1, col_k2, col_k3, col_k4 = st.columns(4)
-                    col_k1.number_input("Rộng thẻ (cm):", step=0.10, key="cfg_w_card_cm", on_change=save_current_config)
-                    col_k2.number_input("Cao thẻ (cm):", step=0.10, key="cfg_h_card_cm", on_change=save_current_config)
+                    col_k1.number_input("Rộng thẻ (cm):", min_value=1.0, step=0.10, key="cfg_w_card_cm", on_change=save_current_config)
+                    col_k2.number_input("Cao thẻ (cm):", min_value=1.0, step=0.10, key="cfg_h_card_cm", on_change=save_current_config)
                     col_k3.radio("Dàn trang PDF:", ["🔲 4 thẻ / 1 trang A4", "📄 1 thẻ / 1 trang"], key="cfg_layout_pdf", on_change=save_current_config)
                     col_k4.radio("Nền phôi:", ["🖼️ In đầy đủ", "⬜ Chỉ in nội dung"], key="cfg_bg_option", on_change=save_current_config)
 
@@ -1705,11 +1762,22 @@ else:
                             file_name=f"file_in_the_{sanitize_folder_name(ma_don_vi_lam_viec)}.pdf",
                             mime="application/pdf",
                             use_container_width=True,
+                            key=f"dl_pdf_{sanitize_folder_name(ma_don_vi_lam_viec)}",
                             on_click=mark_as_printed,
                             args=(tourney_name, ma_don_vi_lam_viec)
                         )
                     except Exception as err_pdf:
                         st.error(f"❌ Lỗi biên dịch ReportLab Layout: {err_pdf}")
+
+                c_sync1, c_sync2 = st.columns(2)
+                with c_sync1:
+                    if st.button("☁️ Đồng bộ dấu [Đã in] lên GitHub", use_container_width=True):
+                        save_settings(load_settings(), sync_github=True)
+                        st.success("✅ Đã lưu danh sách các đơn vị [Đã in] lên GitHub!")
+                with c_sync2:
+                    if da_in_roi and st.button("🔄 Gỡ dấu [Đã in] của đơn vị này", use_container_width=True):
+                        unmark_as_printed(tourney_name, ma_don_vi_lam_viec)
+                        st.rerun()
 
         else:
             st.error("❌ Bạn không được phân quyền truy cập chức năng in ấn.")
