@@ -14,5 +14,14 @@
         "tournament_name": "Giải Taekwondo mừng đảng mừng xuân mở rộng lần 2 năm 2027",
         "expires_at": "2026-12-31",
         "can_print": true
+    },
+    "nhatminh": {
+        "password": "Nhat123123",
+        "role": "ADMIN_PHU",
+        "unit": "TAT_CA_TINH",
+        "scope": "TINH",
+        "tournament_name": "Giải Taekwondo mừng đảng mừng xuân mở rộng lần 2 năm 2027",
+        "expires_at": "2026-12-31",
+        "can_print": true
     }
 }
