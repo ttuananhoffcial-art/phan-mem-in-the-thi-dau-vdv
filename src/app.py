@@ -10,6 +10,7 @@ import datetime
 import zipfile
 import urllib.request
 import urllib.error
+import urllib.parse
 import time
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -133,12 +134,12 @@ UNIT_NAMES = {
 for k in [
     'logged_in', 'user_name', 'user_role', 'user_unit', 'user_scope', 'user_tourney',
     'can_print', 'clear_form', 'success_msg', 'success_url', 'edit_idx',
-    'show_settings', 'edit_tourney_idx', 'cookie_fetched'
+    'show_settings', 'edit_tourney_idx', 'cookie_fetched', 'last_gh_error', 'gh_test_result'
 ]:
     if k not in st.session_state:
         if k in ['logged_in', 'clear_form', 'show_settings', 'can_print', 'cookie_fetched']:
             st.session_state[k] = False
-        elif k in ['edit_idx', 'edit_tourney_idx']:
+        elif k in ['edit_idx', 'edit_tourney_idx', 'gh_test_result']:
             st.session_state[k] = None
         else:
             st.session_state[k] = ""
@@ -147,7 +148,7 @@ if st.session_state['clear_form']:
     st.session_state['clear_form'] = False
 
 # ==============================================================
-# ĐỒNG BỘ VĨNH VIỄN LÊN GITHUB (CHỐNG MẤT / HIỆN LẠI DỮ LIỆU CŨ)
+# ĐỒNG BỘ VĨNH VIỄN LÊN GITHUB (HỖ TRỢ TỆP > 1 MB, TỰ THỬ LẠI 409)
 # ==============================================================
 def get_secret_val(key_name, default_val=""):
     try:
@@ -161,42 +162,134 @@ def get_github_sync_info():
     branch = str(get_secret_val("GITHUB_BRANCH", "main")).strip()
     return token, repo, branch
 
-def github_sync_file(repo_path, raw_bytes, commit_msg="Auto sync data"):
-    token, repo, branch = get_github_sync_info()
-    if not token or not repo:
-        return False
-    api_url = f"https://api.github.com/repos/{repo}/contents/{repo_path}"
-    headers = {
-        "Authorization": f"token {token}",
+def get_github_headers(token):
+    return {
+        "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github.v3+json",
         "User-Agent": "VTF-Card-Manager"
     }
-    sha = None
+
+def github_get_file_sha(repo, branch, repo_path, headers):
+    """Lấy mã sha qua danh sách thư mục cha để hoạt động ổn định cả khi tệp lớn hơn 1 MB."""
+    clean_path = repo_path.replace("\\", "/").lstrip("/")
+    parent_dir = os.path.dirname(clean_path).replace("\\", "/")
+    encoded_parent = urllib.parse.quote(parent_dir, safe="/")
+    encoded_branch = urllib.parse.quote(branch, safe="")
+    if encoded_parent:
+        list_url = f"https://api.github.com/repos/{repo}/contents/{encoded_parent}?ref={encoded_branch}"
+    else:
+        list_url = f"https://api.github.com/repos/{repo}/contents?ref={encoded_branch}"
+
     try:
-        req_get = urllib.request.Request(f"{api_url}?ref={branch}", headers=headers, method="GET")
-        with urllib.request.urlopen(req_get, timeout=12) as resp:
+        req = urllib.request.Request(list_url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            items = json.loads(resp.read().decode("utf-8"))
+            if isinstance(items, list):
+                for item in items:
+                    if item.get("path") == clean_path:
+                        return item.get("sha")
+    except Exception:
+        pass
+
+    try:
+        encoded_path = urllib.parse.quote(clean_path, safe="/")
+        api_url = f"https://api.github.com/repos/{repo}/contents/{encoded_path}?ref={encoded_branch}"
+        req = urllib.request.Request(api_url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=12) as resp:
             info = json.loads(resp.read().decode("utf-8"))
-            sha = info.get("sha")
+            if isinstance(info, dict):
+                return info.get("sha")
     except Exception:
-        sha = None
+        return None
+    return None
 
-    payload = {
-        "message": commit_msg,
-        "content": base64.b64encode(raw_bytes).decode("utf-8"),
-        "branch": branch
-    }
-    if sha:
-        payload["sha"] = sha
-
+def test_github_connection():
+    """Kiểm tra quyền ghi thật vào kho GitHub thay vì chỉ kiểm tra có chuỗi token."""
+    token, repo, branch = get_github_sync_info()
+    if not token or not repo:
+        return False, "Chưa cấu hình GITHUB_TOKEN trong Secrets của Streamlit Cloud."
+    headers = get_github_headers(token)
     try:
-        data_bytes = json.dumps(payload).encode("utf-8")
-        headers_put = dict(headers)
-        headers_put["Content-Type"] = "application/json"
-        req_put = urllib.request.Request(api_url, data=data_bytes, headers=headers_put, method="PUT")
-        with urllib.request.urlopen(req_put, timeout=20) as resp:
-            return resp.status in (200, 201)
-    except Exception:
+        req = urllib.request.Request(f"https://api.github.com/repos/{repo}", headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            info = json.loads(resp.read().decode("utf-8"))
+            perms = info.get("permissions", {})
+            if perms.get("push"):
+                return True, f"Kết nối ghi dữ liệu thành công tới `{repo}` (nhánh `{branch}`)."
+            return False, "Token hợp lệ nhưng THIẾU quyền ghi (chưa tích ô 'repo' khi tạo token)."
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return False, "Lỗi HTTP 401: GITHUB_TOKEN sai, đã hết hạn hoặc bị GitHub thu hồi. Cần tạo token mới và cập nhật lại Secrets."
+        if e.code == 403:
+            return False, "Lỗi HTTP 403: Token không có quyền ghi vào kho này (kiểm tra lại tích ô 'repo')."
+        if e.code == 404:
+            return False, f"Lỗi HTTP 404: Không tìm thấy kho `{repo}` hoặc token không có quyền truy cập."
+        return False, f"GitHub từ chối kết nối (HTTP {e.code})."
+    except Exception as e:
+        return False, f"Lỗi mạng khi kết nối GitHub: {e}"
+
+def github_sync_file(repo_path, raw_bytes, commit_msg="Auto sync data"):
+    """Đẩy tệp lên GitHub, chịu được tệp > 1 MB và tự thử lại nếu gặp HTTP 409 Conflict."""
+    token, repo, branch = get_github_sync_info()
+    if not token or not repo:
+        st.session_state["last_gh_error"] = "Chưa có GITHUB_TOKEN trong Secrets — dữ liệu mới chỉ lưu tạm trên Cloud."
         return False
+
+    clean_path = repo_path.replace("\\", "/").lstrip("/")
+    encoded_path = urllib.parse.quote(clean_path, safe="/")
+    api_url = f"https://api.github.com/repos/{repo}/contents/{encoded_path}"
+    headers = get_github_headers(token)
+
+    for attempt in range(2):
+        sha = github_get_file_sha(repo, branch, clean_path, headers)
+        payload = {
+            "message": commit_msg,
+            "content": base64.b64encode(raw_bytes).decode("utf-8"),
+            "branch": branch
+        }
+        if sha:
+            payload["sha"] = sha
+
+        try:
+            data_bytes = json.dumps(payload).encode("utf-8")
+            headers_put = dict(headers)
+            headers_put["Content-Type"] = "application/json"
+            req_put = urllib.request.Request(api_url, data=data_bytes, headers=headers_put, method="PUT")
+            with urllib.request.urlopen(req_put, timeout=40) as resp:
+                if resp.status in (200, 201):
+                    st.session_state["last_gh_error"] = ""
+                    return True
+        except urllib.error.HTTPError as e:
+            err_detail = e.read().decode("utf-8", errors="ignore")[:250]
+            if e.code in (409, 422) and attempt == 0:
+                time.sleep(0.5)
+                continue
+            st.session_state["last_gh_error"] = f"Không đồng bộ được `{clean_path}` lên GitHub (HTTP {e.code}): {err_detail}"
+            return False
+        except Exception as e:
+            st.session_state["last_gh_error"] = f"Lỗi mạng khi đồng bộ `{clean_path}` lên GitHub: {e}"
+            return False
+    return False
+
+def force_sync_all_data_to_github():
+    """Đẩy toàn bộ 4 tệp dữ liệu hiện tại trên máy chủ lên GitHub ngay lập tức."""
+    results = []
+    targets = [
+        (CARDS_FILE, "Force sync submitted_cards.json"),
+        (USERS_FILE, "Force sync users.json"),
+        (SETTINGS_FILE, "Force sync settings.json"),
+        (CONFIG_GRAPHICS_FILE, "Force sync config_the.json"),
+    ]
+    for path, msg in targets:
+        if os.path.exists(path):
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read()
+                ok = github_sync_file(path, raw, msg)
+                results.append((path, ok, "" if ok else st.session_state.get("last_gh_error", "Lỗi không xác định")))
+            except Exception as e:
+                results.append((path, False, str(e)))
+    return results
 
 def remove_accents(input_str):
     nfkd_form = unicodedata.normalize('NFKD', str(input_str))
@@ -264,7 +357,8 @@ def save_settings(data, sync_github=True):
     with open(SETTINGS_FILE, "wb") as f:
         f.write(raw)
     if sync_github:
-        github_sync_file(SETTINGS_FILE, raw, "Update settings.json")
+        return github_sync_file(SETTINGS_FILE, raw, "Update settings.json")
+    return True
 
 def load_users():
     os.makedirs("data", exist_ok=True)
@@ -299,7 +393,7 @@ def save_users(users_data):
     raw = json.dumps(users_data, indent=4, ensure_ascii=False).encode("utf-8")
     with open(USERS_FILE, "wb") as f:
         f.write(raw)
-    github_sync_file(USERS_FILE, raw, "Update users.json")
+    return github_sync_file(USERS_FILE, raw, "Update users.json")
 
 def cleanup_expired_accounts(settings_obj):
     """Tự động xóa tài khoản Giải Tỉnh và Admin phụ khi đã qua Ngày kết thúc giải đấu. Giữ nguyên Quốc Gia & Admin chính."""
@@ -352,12 +446,12 @@ def save_submitted_cards_all(cards_list, msg="Update submitted_cards.json"):
     raw = json.dumps(cards_list, ensure_ascii=False).encode("utf-8")
     with open(CARDS_FILE, "wb") as f:
         f.write(raw)
-    github_sync_file(CARDS_FILE, raw, msg)
+    return github_sync_file(CARDS_FILE, raw, msg)
 
 def save_submitted_card(card_data):
     cards = load_submitted_cards()
     cards.append(card_data)
-    save_submitted_cards_all(cards, f"Add card {card_data.get('Mã', '')}")
+    return save_submitted_cards_all(cards, f"Add card {card_data.get('Mã', '')}")
 
 def get_default_graphics_config():
     return {
@@ -384,7 +478,6 @@ def load_graphics_config():
             data = json.load(f)
             if not isinstance(data, dict):
                 return default_config
-            # Tự phục hồi nếu tệp cấu hình từng bị lưu nhầm giá trị 0
             if float(data.get("w_card_cm", 0)) <= 0:
                 data["w_card_cm"] = default_config["w_card_cm"]
             if float(data.get("h_card_cm", 0)) <= 0:
@@ -413,7 +506,7 @@ def save_graphics_config(config):
     raw = json.dumps(config, indent=4, ensure_ascii=False).encode("utf-8")
     with open(CONFIG_GRAPHICS_FILE, "wb") as f:
         f.write(raw)
-    github_sync_file(CONFIG_GRAPHICS_FILE, raw, "Update config_the.json")
+    return github_sync_file(CONFIG_GRAPHICS_FILE, raw, "Update config_the.json")
 
 def mark_as_printed(tourney, unit):
     """Đánh dấu đã in cục bộ ngay lập tức (không đẩy GitHub giữa lúc tải PDF để tránh tải lại trang mất thông tin)."""
@@ -609,8 +702,11 @@ def delete_card(idx):
     if 0 <= idx < len(cards):
         deleted_card = cards.pop(idx)
         remove_person_assets(deleted_card)
-        save_submitted_cards_all(cards, f"Delete card {deleted_card.get('Mã', '')}")
-        st.session_state['success_msg'] = f"🗑️ Đã XÓA vĩnh viễn hồ sơ của {deleted_card.get('Họ tên', '')}!"
+        ok_sync = save_submitted_cards_all(cards, f"Delete card {deleted_card.get('Mã', '')}")
+        if ok_sync:
+            st.session_state['success_msg'] = f"🗑️ Đã XÓA vĩnh viễn và đồng bộ GitHub hồ sơ của {deleted_card.get('Họ tên', '')}!"
+        else:
+            st.session_state['success_msg'] = f"🗑️ Đã XÓA cục bộ hồ sơ của {deleted_card.get('Họ tên', '')} (Kiểm tra lỗi đồng bộ GitHub phía trên)."
 
 def toggle_settings():
     st.session_state['show_settings'] = not st.session_state['show_settings']
@@ -1015,7 +1111,6 @@ def save_current_config():
     if any(k not in st.session_state for k in REQUIRED_CFG_KEYS):
         return
     cfg = get_current_graphics_config()
-    # Chặn lưu đè thông số 0 bất hợp lệ
     if float(cfg.get("w_card_cm", 0)) <= 0 or float(cfg.get("h_card_cm", 0)) <= 0:
         return
     if int(cfg.get("img_w", 0)) <= 0 or int(cfg.get("img_h", 0)) <= 0:
@@ -1314,6 +1409,10 @@ else:
         st.cache_data.clear()
         st.rerun()
 
+    # HIỂN THỊ CẢNH BÁO NẾU LẦN ĐỒNG BỘ GITHUB GẦN NHẤT BỊ LỖI (KHÔNG BỊ ẨN SAU RERUN)
+    if st.session_state.get("last_gh_error"):
+        st.error(f"🚨 **CẢNH BÁO ĐỒNG BỘ GITHUB:** {st.session_state['last_gh_error']}")
+
     # ==========================================
     # MÀN HÌNH 1: NỘP DANH SÁCH LÀM THẺ
     # ==========================================
@@ -1412,8 +1511,9 @@ else:
                                 all_cards[edit_i]["Năm sinh"] = edit_ns.strip()
                                 all_cards[edit_i]["Thời_gian_nộp"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                                 all_cards[edit_i] = save_person_assets(all_cards[edit_i], jpeg_bytes=jpeg_new)
-                                save_submitted_cards_all(all_cards, f"Edit card {all_cards[edit_i].get('Mã', '')}")
-                                st.session_state.update({'edit_idx': None, 'success_msg': "✅ Cập nhật hồ sơ và đồng bộ thành công!"})
+                                ok_sync = save_submitted_cards_all(all_cards, f"Edit card {all_cards[edit_i].get('Mã', '')}")
+                                msg_done = "✅ Cập nhật hồ sơ và đồng bộ GitHub thành công!" if ok_sync else "⚠️ Đã lưu cục bộ nhưng đồng bộ GitHub lỗi (xem cảnh báo đỏ)."
+                                st.session_state.update({'edit_idx': None, 'success_msg': msg_done})
                                 st.rerun()
                     with col_btn_cancel:
                         if st.button("🔙 Hủy", use_container_width=True):
@@ -1479,8 +1579,9 @@ else:
                                     "Thời_gian_nộp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                                 }
                                 new_card = save_person_assets(new_card, jpeg_bytes=jpeg_bytes)
-                                save_submitted_card(new_card)
-                                st.session_state.update({'success_msg': "✅ Đã ghi nhận hồ sơ & lưu thư mục riêng thành công!", 'clear_form': True})
+                                ok_sync = save_submitted_card(new_card)
+                                msg_done = "✅ Đã ghi nhận hồ sơ, lưu thư mục riêng & đồng bộ GitHub thành công!" if ok_sync else "⚠️ Đã lưu cục bộ nhưng đồng bộ GitHub lỗi (xem cảnh báo đỏ phía trên)."
+                                st.session_state.update({'success_msg': msg_done, 'clear_form': True})
                                 st.rerun()
 
         if ma_don_vi_lam_viec and st.session_state['edit_idx'] is None:
@@ -1529,8 +1630,9 @@ else:
                                         deleted_count += 1
                                     else:
                                         all_remaining.append(c)
-                                save_submitted_cards_all(all_remaining, f"Delete all cards of {ma_don_vi_lam_viec}")
-                                st.session_state['success_msg'] = f"✅ Đã xóa vĩnh viễn {deleted_count} thẻ của {ma_don_vi_lam_viec}!"
+                                ok_sync = save_submitted_cards_all(all_remaining, f"Delete all cards of {ma_don_vi_lam_viec}")
+                                msg_done = f"✅ Đã xóa vĩnh viễn {deleted_count} thẻ của {ma_don_vi_lam_viec} & đồng bộ GitHub!" if ok_sync else f"⚠️ Đã xóa cục bộ {deleted_count} thẻ (xem lỗi đồng bộ GitHub phía trên)."
+                                st.session_state['success_msg'] = msg_done
                                 st.rerun()
 
                 ITEMS_PER_PAGE = 30
@@ -1772,8 +1874,11 @@ else:
                 c_sync1, c_sync2 = st.columns(2)
                 with c_sync1:
                     if st.button("☁️ Đồng bộ dấu [Đã in] lên GitHub", use_container_width=True):
-                        save_settings(load_settings(), sync_github=True)
-                        st.success("✅ Đã lưu danh sách các đơn vị [Đã in] lên GitHub!")
+                        ok_s = save_settings(load_settings(), sync_github=True)
+                        if ok_s:
+                            st.success("✅ Đã lưu danh sách các đơn vị [Đã in] lên GitHub!")
+                        else:
+                            st.error(f"❌ {st.session_state.get('last_gh_error', 'Đồng bộ thất bại')}")
                 with c_sync2:
                     if da_in_roi and st.button("🔄 Gỡ dấu [Đã in] của đơn vị này", use_container_width=True):
                         unmark_as_printed(tourney_name, ma_don_vi_lam_viec)
@@ -1854,11 +1959,34 @@ else:
     elif menu_choice == "3️⃣ Cài đặt (Admin)" and role == "ADMIN":
         st.title("⚙️ Cài đặt Hệ thống (Admin Chính)")
 
-        gh_token, gh_repo, gh_branch = get_github_sync_info()
-        if gh_token:
-            st.success(f"🟢 **Đồng bộ vĩnh viễn GitHub: ĐANG BẬT** (`{gh_repo}` nhánh `{gh_branch}`). Mọi thao tác xóa/thêm sẽ không bị mất khi cập nhật code.")
+        # KIỂM TRA QUYỀN GHI THẬT LÊN GITHUB (CHỐNG BÁO XANH GIẢ)
+        if st.session_state.get("gh_test_result") is None:
+            st.session_state["gh_test_result"] = test_github_connection()
+
+        gh_ok, gh_msg = st.session_state["gh_test_result"]
+        if gh_ok:
+            st.success(f"🟢 **Đồng bộ vĩnh viễn GitHub: ĐANG HOẠT ĐỘNG** — {gh_msg}")
         else:
-            st.warning("⚠️ **Chưa bật Đồng bộ GitHub (`GITHUB_TOKEN` trong Secrets):** Dữ liệu xóa/thêm mới trên Cloud có thể quay về bản cũ khi cập nhật code.")
+            st.error(f"🔴 **Đồng bộ GitHub CHƯA HOẠT ĐỘNG:** {gh_msg}")
+
+        c_gh1, c_gh2 = st.columns(2)
+        with c_gh1:
+            if st.button("🔍 Kiểm tra lại kết nối GitHub", use_container_width=True):
+                st.session_state["gh_test_result"] = test_github_connection()
+                st.rerun()
+        with c_gh2:
+            if st.button("☁️ Đẩy toàn bộ dữ liệu hiện tại lên GitHub ngay", type="primary", use_container_width=True):
+                with st.spinner("Đang đồng bộ toàn bộ dữ liệu lên GitHub..."):
+                    sync_results = force_sync_all_data_to_github()
+                    all_ok = all(r[1] for r in sync_results)
+                    if all_ok:
+                        st.success("✅ Đã đẩy thành công toàn bộ 4 tệp dữ liệu lên GitHub! Giờ sửa code sẽ không bị mất.")
+                    else:
+                        for p, ok_item, err_item in sync_results:
+                            if ok_item:
+                                st.success(f"✅ `{p}`: Thành công")
+                            else:
+                                st.error(f"❌ `{p}`: {err_item}")
 
         st.markdown("---")
         st.subheader("1. Quản lý Danh sách Giải đấu (Có Ngày kết thúc tạo thẻ)")
