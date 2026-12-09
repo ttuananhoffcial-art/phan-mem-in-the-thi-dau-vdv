@@ -63,6 +63,7 @@ st.markdown("""
     .stTabs [data-baseweb="tab"] { height: 50px; white-space: pre-wrap; background-color: #f8f9fa; border-radius: 4px 4px 0px 0px; gap: 1px; padding-top: 10px; padding-bottom: 10px; }
     .stTabs [aria-selected="true"] { background-color: #e0f7fa; color: #2980b9; font-weight: bold; border-bottom: 3px solid #2980b9; }
     div[role="radiogroup"] { flex-direction: row; gap: 20px; }
+    section[data-testid="stSidebar"] div[role="radiogroup"] { flex-direction: column; gap: 6px; }
     </style>
 """, unsafe_allow_html=True)
 
@@ -164,7 +165,7 @@ def process_and_save_image(uploaded_file, ma_hv):
         return "", ""
 
 def get_card_image_bytes(card):
-    """Đọc dữ liệu ảnh chuẩn từ Ảnh_Base64 hoặc Ảnh_Path (tự chuẩn hóa đường dẫn)."""
+    """Đọc dữ liệu ảnh chuẩn từ Ảnh_Base64 hoặc Ảnh_Path."""
     b64_val = card.get("Ảnh_Base64", "")
     if b64_val and isinstance(b64_val, str):
         try:
@@ -778,6 +779,7 @@ else:
     role = st.session_state['user_role']
     quyen_in = st.session_state['can_print']
     ma_don_vi_lam_viec = ""
+    is_giai_tinh = True
 
     menu_options = ["1️⃣ Nộp Danh Sách Làm Thẻ", "2️⃣ In Thẻ"]
     if role == "ADMIN":
@@ -791,34 +793,94 @@ else:
     submitted_units_set = set()
     for c in all_cards_for_filter:
         dv_str = str(c.get("Đơn_vị", "")).strip()
-        if dv_str: submitted_units_set.add(dv_str)
-    submitted_units = sorted(list(submitted_units_set))
+        if dv_str:
+            submitted_units_set.add(dv_str)
+    submitted_units_upper = {u.upper() for u in submitted_units_set}
+
+    all_users_for_filter = load_users()
+    user_units_set = set()
+    for _, u_info in all_users_for_filter.items():
+        u_unit = str(u_info.get("unit", "")).strip()
+        if u_unit and u_unit != "Tất cả":
+            user_units_set.add(u_unit)
+
+    national_codes_upper = {k.upper() for k in UNIT_NAMES.keys()}
+    national_names_upper = {v.upper() for v in UNIT_NAMES.values()}
+
+    # 1. Danh sách CLB Giải Tỉnh (chỉ các CLB, loại bỏ toàn bộ đơn vị Quốc gia)
+    all_clb_candidates = submitted_units_set.union(user_units_set)
+    seen_clb = {}
+    for clb in sorted(all_clb_candidates):
+        key_u = clb.upper()
+        if key_u in national_codes_upper or key_u in national_names_upper:
+            continue
+        if key_u not in seen_clb or clb in submitted_units_set:
+            seen_clb[key_u] = clb
+    provincial_clubs = sorted(
+        seen_clb.values(),
+        key=lambda x: (0 if x.upper() in submitted_units_upper else 1, x.lower())
+    )
+
+    # 2. Danh sách Đơn vị Giải Quốc Gia (BTC + 63 Tỉnh/Thành + CAND, QDOI)
+    extra_national_submitted = [
+        u for u in submitted_units_set
+        if u.upper() in national_names_upper and u.upper() not in national_codes_upper
+    ]
+    national_units = sorted(
+        list(dict.fromkeys(["BTC"] + [k for k in UNIT_NAMES.keys() if k != "BTC"] + extra_national_submitted)),
+        key=lambda x: (0 if x.upper() in submitted_units_upper else 1, 0 if x == "BTC" else 1, x)
+    )
 
     if role == "ADMIN":
         st.sidebar.info("👑 Quyền: QUẢN TRỊ VIÊN")
-        
-        all_admin_units = sorted(list(set(submitted_units + danh_sach_thuc_the_cai_dat)))
-        if "BTC" in all_admin_units:
-            all_admin_units.remove("BTC")
-            all_admin_units = ["BTC"] + all_admin_units
-            
+
+        cap_giai_chon = st.sidebar.radio(
+            "🎯 Chọn cấp giải:",
+            ["🏅 Giải Tỉnh (CLB)", "🇻🇳 Giải Quốc Gia (Đơn vị)"],
+            key="admin_cap_giai"
+        )
+        is_giai_tinh = ("Tỉnh" in cap_giai_chon)
+
         printed_status = settings_data.get("printed_status", {})
-        printed_units = printed_status.get(tourney_name, [])
-        
+        printed_units_upper = {str(u).strip().upper() for u in printed_status.get(tourney_name, [])}
+
         def format_dv(dv):
-            if dv == "-- Chọn --": return dv
-            if dv in printed_units: return f"🟢 [Đã in] {dv}"
-            if dv in submitted_units: return f"🔴 [Đã nộp] {dv}"
-            return f"⚪ [Trống] {dv}"
-            
-        don_vi_chon = st.sidebar.selectbox("📌 Chọn Đơn vị (Quản lý / Nộp hộ):", ["-- Chọn --"] + all_admin_units, format_func=format_dv)
-        custom_dv_admin = st.sidebar.text_input("✍️ Hoặc gõ tên CLB mới (nếu chưa có):", placeholder="Ví dụ: CLB Quận 1")
-        
-        if custom_dv_admin.strip():
-            ma_don_vi_lam_viec = custom_dv_admin.strip()
-        elif don_vi_chon != "-- Chọn --":
-            ma_don_vi_lam_viec = don_vi_chon
-            
+            if dv == "-- Chọn --":
+                return dv
+            dv_u = dv.upper()
+            label_name = f"{dv} - {UNIT_NAMES[dv_u]}" if (not is_giai_tinh and dv_u in UNIT_NAMES and dv_u != "BTC") else dv
+            if dv_u in printed_units_upper:
+                return f"🟢 [Đã in] {label_name}"
+            if dv_u in submitted_units_upper:
+                return f"🔴 [Đã nộp] {label_name}"
+            return f"⚪ [Trống] {label_name}"
+
+        if is_giai_tinh:
+            if not provincial_clubs:
+                st.sidebar.warning("⚠️ Chưa có CLB giải Tỉnh nào.")
+            don_vi_chon = st.sidebar.selectbox(
+                "📌 Chọn CLB (Giải Tỉnh):",
+                ["-- Chọn --"] + provincial_clubs,
+                format_func=format_dv,
+                key="sb_dv_tinh"
+            )
+            custom_dv_admin = ""
+            if menu_choice == "1️⃣ Nộp Danh Sách Làm Thẻ":
+                custom_dv_admin = st.sidebar.text_input("✍️ Hoặc gõ tên CLB mới (nếu chưa có):", placeholder="Ví dụ: CLB Quận 1")
+            if custom_dv_admin.strip():
+                ma_don_vi_lam_viec = custom_dv_admin.strip()
+            elif don_vi_chon != "-- Chọn --":
+                ma_don_vi_lam_viec = don_vi_chon
+        else:
+            don_vi_chon = st.sidebar.selectbox(
+                "📌 Chọn Đơn vị (Giải Quốc Gia):",
+                ["-- Chọn --"] + national_units,
+                format_func=format_dv,
+                key="sb_dv_qgia"
+            )
+            if don_vi_chon != "-- Chọn --":
+                ma_don_vi_lam_viec = don_vi_chon
+
     elif role == "DON_VI":
         ma_don_vi_lam_viec = st.session_state['user_unit']
         st.sidebar.info(f"🏢 Đơn vị: {ma_don_vi_lam_viec}")
@@ -942,7 +1004,10 @@ else:
 
         if not ma_don_vi_lam_viec:
             if role == "ADMIN":
-                st.warning("⚠️ Chọn hoặc nhập Đơn vị ở menu bên trái để nộp hồ sơ & xem danh sách.")
+                if is_giai_tinh:
+                    st.warning("⚠️ Chọn hoặc nhập tên CLB giải Tỉnh ở menu bên trái để nộp hồ sơ & xem danh sách.")
+                else:
+                    st.warning("⚠️ Chọn Đơn vị giải Quốc Gia ở menu bên trái để nộp hồ sơ & xem danh sách.")
             else:
                 st.warning("⚠️ Vui lòng liên hệ Admin để gán tài khoản vào Đơn vị!")
         elif st.session_state['edit_idx'] is None:
@@ -1129,8 +1194,11 @@ else:
     # 🖨️ MÀN HÌNH 2: IN THẺ (GIAO DIỆN TỰ ĐỘNG LƯU)
     # ==============================================================
     elif menu_choice == "2️⃣ In Thẻ":
-        if not ma_don_vi_lam_viec: 
-            st.warning(f"⚠️ Vui lòng chọn Đơn vị ở Menu bên trái để tải danh sách thẻ!")
+        if not ma_don_vi_lam_viec:
+            if role == "ADMIN" and is_giai_tinh:
+                st.warning("⚠️ Vui lòng chọn CLB của Giải Tỉnh ở Menu bên trái để tải danh sách in thẻ!")
+            else:
+                st.warning("⚠️ Vui lòng chọn Đơn vị ở Menu bên trái để tải danh sách in thẻ!")
         elif role == "ADMIN" or quyen_in: 
             all_cards = load_submitted_cards()
             
@@ -1146,7 +1214,7 @@ else:
             if len(print_cards) == 0:
                 st.warning(f"Đơn vị {ma_don_vi_lam_viec} hiện chưa có dữ liệu in thẻ.")
             else:
-                st.success(f"Tìm thấy {len(print_cards)} thẻ sẵn sàng. Bảng cấu hình tự động lưu bên dưới.")
+                st.success(f"Tìm thấy {len(print_cards)} thẻ sẵn sàng ({get_full_unit_name(ma_don_vi_lam_viec)}). Bảng cấu hình tự động lưu bên dưới.")
                 
                 init_session_config()
                 
