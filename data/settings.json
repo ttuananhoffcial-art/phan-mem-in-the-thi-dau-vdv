@@ -149,7 +149,16 @@
         "type": "TINH",
         "is_active": true
     },
-    "tournaments": [],
+    "tournaments": [
+        {
+            "name": "Giải Taekwondo mừng đảng mừng xuân mở rộng lần 2 năm 2027",
+            "start_date": "2026-12-09",
+            "card_end_date": "2026-12-25",
+            "end_date": "2026-12-31",
+            "type": "TINH",
+            "is_active": true
+        }
+    ],
     "printed_status": {},
     "drive_gas_url": "https://script.google.com/macros/s/AKfycbzVuK0VRCJ_6muZkQMOL7IogNkJQc5sAHo3iPEfZMGnxGilY4U9ohATVTKj026927Bwtw/exec"
 }
