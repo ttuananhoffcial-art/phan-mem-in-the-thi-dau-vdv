@@ -155,15 +155,10 @@
             "start_date": "2026-07-03",
             "end_date": "2026-07-03",
             "type": "TINH",
-            "is_active": true
-        },
-        {
-            "name": "Giải Vô Địch Taekwondo Trẻ Quốc Gia CJ 2026",
-            "start_date": "2026-07-03",
-            "end_date": "2026-07-17",
-            "type": "QGIA",
-            "is_active": true
+            "is_active": true,
+            "card_end_date": "2026-07-03"
         }
     ],
-    "printed_status": {}
+    "printed_status": {},
+    "drive_gas_url": "https://script.google.com/macros/s/AKfycbzVuK0VRCJ_6muZkQMOL7IogNkJQc5sAHo3iPEfZMGnxGilY4U9ohATVTKj026927Bwtw/exec"
 }
