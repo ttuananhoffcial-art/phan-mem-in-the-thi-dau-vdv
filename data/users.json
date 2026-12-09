@@ -5,5 +5,14 @@
         "unit": "Tất cả",
         "can_print": true,
         "scope": "ALL"
+    },
+    "minhnhat": {
+        "password": "123456",
+        "role": "DON_VI",
+        "unit": "MINH NHẬT",
+        "scope": "TINH",
+        "tournament_name": "Giải Taekwondo mừng đảng mừng xuân mở rộng lần 2 năm 2027",
+        "expires_at": "2026-12-31",
+        "can_print": true
     }
 }
