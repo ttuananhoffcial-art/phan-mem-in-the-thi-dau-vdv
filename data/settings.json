@@ -149,16 +149,7 @@
         "type": "TINH",
         "is_active": true
     },
-    "tournaments": [
-        {
-            "name": "Giải Vô Địch Taekwondo Trẻ Năng Khiếu TP. Hồ Chí Minh 2026",
-            "start_date": "2026-07-03",
-            "end_date": "2026-07-03",
-            "type": "TINH",
-            "is_active": true,
-            "card_end_date": "2026-07-03"
-        }
-    ],
+    "tournaments": [],
     "printed_status": {},
     "drive_gas_url": "https://script.google.com/macros/s/AKfycbzVuK0VRCJ_6muZkQMOL7IogNkJQc5sAHo3iPEfZMGnxGilY4U9ohATVTKj026927Bwtw/exec"
 }
