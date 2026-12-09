@@ -77,5 +77,14 @@
         "tournament_name": "Giải Taekwondo mừng đảng mừng xuân mở rộng lần 2 năm 2027",
         "expires_at": "2026-12-31",
         "can_print": false
+    },
+    "xuanle": {
+        "password": "123123",
+        "role": "DON_VI",
+        "unit": "CLB Xuân Lê",
+        "scope": "TINH",
+        "tournament_name": "Giải Taekwondo mừng đảng mừng xuân mở rộng lần 2 năm 2027",
+        "expires_at": "2026-12-31",
+        "can_print": false
     }
 }
