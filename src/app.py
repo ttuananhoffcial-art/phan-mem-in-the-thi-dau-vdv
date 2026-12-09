@@ -40,7 +40,7 @@ def download_fonts():
             urllib.request.urlretrieve("https://raw.githubusercontent.com/matomo-org/travis-scripts/master/fonts/Arial.ttf", "arial.ttf")
         if not os.path.exists("arialbd.ttf"):
             urllib.request.urlretrieve("https://raw.githubusercontent.com/matomo-org/travis-scripts/master/fonts/Arial_Bold.ttf", "arialbd.ttf")
-    except:
+    except Exception:
         pass
 download_fonts()
 
@@ -72,6 +72,9 @@ CARDS_FILE = "data/submitted_cards.json"
 CONFIG_GRAPHICS_FILE = "data/config_the.json"
 USERS_FILE = "data/users.json"
 SETTINGS_FILE = "data/settings.json"
+
+# LINK GOOGLE APPS SCRIPT LƯU THƯ MỤC RIÊNG TỪNG NGƯỜI VỀ GOOGLE DRIVE (GẮN CỨNG MẶC ĐỊNH)
+DEFAULT_DRIVE_GAS_URL = "https://script.google.com/macros/s/AKfycbzVuK0VRCJ_6muZkQMOL7IogNkJQc5sAHo3iPEfZMGnxGilY4U9ohATVTKj026927Bwtw/exec"
 
 # TỰ ĐỘNG NHẬN THƯ MỤC CỤC BỘ C:\PHAN_MEM_IN_THE_VTF\data\avatars KHI CHẠY WINDOWS
 LOCAL_VTF_AVATARS = r"C:\PHAN_MEM_IN_THE_VTF\data\avatars"
@@ -218,7 +221,10 @@ def get_full_unit_name(code):
 # ==============================================================
 def load_settings():
     os.makedirs("data", exist_ok=True)
-    default_data = {"lua_tuoi": [], "noi_dung": [], "tournaments": [], "printed_status": {}, "drive_gas_url": ""}
+    default_data = {
+        "lua_tuoi": [], "noi_dung": [], "tournaments": [],
+        "printed_status": {}, "drive_gas_url": DEFAULT_DRIVE_GAS_URL
+    }
     if not os.path.exists(SETTINGS_FILE):
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             json.dump(default_data, f, indent=4, ensure_ascii=False)
@@ -233,8 +239,8 @@ def load_settings():
                     data[k] = []
             if "printed_status" not in data or not isinstance(data["printed_status"], dict):
                 data["printed_status"] = {}
-            if "drive_gas_url" not in data:
-                data["drive_gas_url"] = ""
+            if not str(data.get("drive_gas_url", "")).strip():
+                data["drive_gas_url"] = DEFAULT_DRIVE_GAS_URL
             for t in data["tournaments"]:
                 if not t.get("card_end_date"):
                     t["card_end_date"] = t.get("end_date", "")
@@ -409,7 +415,8 @@ def get_drive_gas_url():
     sec_url = str(get_secret_val("DRIVE_GAS_URL", "")).strip()
     if sec_url:
         return sec_url
-    return str(load_settings().get("drive_gas_url", "")).strip()
+    saved_url = str(load_settings().get("drive_gas_url", "")).strip()
+    return saved_url if saved_url else DEFAULT_DRIVE_GAS_URL
 
 def sync_person_folder_to_drive(action, unit_folder, person_folder, image_b64="", info_txt="", info_json=""):
     gas_url = get_drive_gas_url()
@@ -465,7 +472,7 @@ def process_image_to_jpeg_bytes(uploaded_file):
         return None
 
 def save_person_assets(card_data, jpeg_bytes=None):
-    """Tạo thư mục riêng cho từng người gồm ảnh + thong_tin_dang_ky.txt/.json tại AVATARS_DIR và đẩy lên Google Drive (nếu có)."""
+    """Tạo thư mục riêng cho từng người gồm ảnh + thong_tin_dang_ky.txt/.json tại AVATARS_DIR và đẩy lên Google Drive."""
     unit_folder = sanitize_folder_name(card_data.get("Đơn_vị", "Khac"))
     person_folder = sanitize_folder_name(
         f"{card_data.get('Chức vụ', 'VDV')}_{card_data.get('Họ tên', 'Noname')}_{card_data.get('Mã', 'NoID')}"
@@ -2042,13 +2049,13 @@ else:
         st.subheader("3. Cài đặt Lưu thư mục Ảnh & Thông tin về Google Drive")
         with st.form("form_drive_gas"):
             gas_val = st.text_input(
-                "🔗 Link Google Apps Script Web App (Lưu thư mục riêng từng người về Google Drive):",
-                value=cur_set.get("drive_gas_url", ""),
+                "🔗 Link Google Apps Script Web App (Đang dùng link mặc định gắn sẵn):",
+                value=get_drive_gas_url(),
                 placeholder="https://script.google.com/macros/s/.../exec"
             )
             st.caption(f"📁 Khi chạy trên máy tính Windows, phần mềm tự lưu trực tiếp vào: `{AVATARS_DIR}`")
             if st.form_submit_button("💾 Lưu kết nối Google Drive", type="primary"):
-                cur_set["drive_gas_url"] = gas_val.strip()
+                cur_set["drive_gas_url"] = gas_val.strip() or DEFAULT_DRIVE_GAS_URL
                 save_settings(cur_set)
                 st.success("✅ Đã lưu đường dẫn kết nối Google Drive!")
                 st.rerun()
