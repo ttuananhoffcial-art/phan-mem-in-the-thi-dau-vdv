@@ -144,6 +144,9 @@ for k in [
         else:
             st.session_state[k] = ""
 
+if 'form_reset_ver' not in st.session_state:
+    st.session_state['form_reset_ver'] = 0
+
 if st.session_state['clear_form']:
     st.session_state['clear_form'] = False
 
@@ -1531,29 +1534,30 @@ else:
                 if role in ("ADMIN", "ADMIN_PHU") and not is_registration_open:
                     st.warning(f"⚠️ {date_err_msg} (Tài khoản quản trị được ưu tiên tạo thẻ ngoài hạn!)")
 
+                ver = st.session_state['form_reset_ver']
                 with st.container():
                     c1, c2 = st.columns(2)
                     with c1:
-                        input_ho_ten = st.text_input("Họ và Tên (*)")
-                        input_ma_hv = st.text_input("Mã Định Danh/Thẻ (*)")
+                        input_ho_ten = st.text_input("Họ và Tên (*)", key=f"reg_ht_{ver}")
+                        input_ma_hv = st.text_input("Mã Định Danh/Thẻ (*)", key=f"reg_ma_{ver}")
 
                         can_custom_role = (role in ("ADMIN", "ADMIN_PHU") or ma_don_vi_lam_viec.upper() == "BTC")
                         role_options = ALL_ROLES.copy()
                         if can_custom_role:
                             role_options.append("Khác (Nhập tay)")
 
-                        cv_chon = st.selectbox("📌 Chức vụ", role_options)
+                        cv_chon = st.selectbox("📌 Chức vụ", role_options, key=f"reg_cv_{ver}")
                         if cv_chon == "Khác (Nhập tay)":
-                            cv_final = st.text_input("✍️ Nhập chức vụ khác (In trên thẻ):")
+                            cv_final = st.text_input("✍️ Nhập chức vụ khác (In trên thẻ):", key=f"reg_cv_custom_{ver}")
                         else:
                             cv_final = cv_chon
 
-                        ns_chon = st.text_input("Năm sinh (VD: 2005)")
+                        ns_chon = st.text_input("Năm sinh (VD: 2005)", key=f"reg_ns_{ver}")
                     with c2:
-                        dc_chon = st.text_input("Cấp / Đẳng")
-                        lt_chon = st.selectbox("Lứa tuổi", ["-- Chọn lứa tuổi --"] + settings_data.get("lua_tuoi", []))
-                        nd_chon = st.selectbox("Nội dung tranh tài", ["-- Chọn nội dung --"] + settings_data.get("noi_dung", []))
-                        uploaded_file = st.file_uploader("Tải lên ảnh thẻ (*)", type=['png', 'jpg', 'jpeg', 'webp'])
+                        dc_chon = st.text_input("Cấp / Đẳng", key=f"reg_dc_{ver}")
+                        lt_chon = st.selectbox("Lứa tuổi", ["-- Chọn lứa tuổi --"] + settings_data.get("lua_tuoi", []), key=f"reg_lt_{ver}")
+                        nd_chon = st.selectbox("Nội dung tranh tài", ["-- Chọn nội dung --"] + settings_data.get("noi_dung", []), key=f"reg_nd_{ver}")
+                        uploaded_file = st.file_uploader("Tải lên ảnh thẻ (*)", type=['png', 'jpg', 'jpeg', 'webp'], key=f"reg_img_{ver}")
                         if uploaded_file is not None:
                             st.image(uploaded_file, width=130, caption="Xem trước ảnh vừa chọn")
 
@@ -1581,6 +1585,7 @@ else:
                                 new_card = save_person_assets(new_card, jpeg_bytes=jpeg_bytes)
                                 ok_sync = save_submitted_card(new_card)
                                 msg_done = "✅ Đã ghi nhận hồ sơ, lưu thư mục riêng & đồng bộ GitHub thành công!" if ok_sync else "⚠️ Đã lưu cục bộ nhưng đồng bộ GitHub lỗi (xem cảnh báo đỏ phía trên)."
+                                st.session_state['form_reset_ver'] += 1
                                 st.session_state.update({'success_msg': msg_done, 'clear_form': True})
                                 st.rerun()
 
